@@ -26,11 +26,15 @@ python3 Source/Art/verify_spots.py flipped       # after any repair-center chang
 * Rotations are real renders of the turned model: the repair center's east and south, the
   benches' east. Bench south stays a copy of north (worker side toward the camera).
 * Two styles. The benches render `lit` (real lighting). The repair center renders `flat`, to
-  sit beside VFE Factory's machines: every face one tone from a fixed light direction,
+  sit beside VFE Factory's machines: every face one tone from an overhead light (tops
+  lightest, bevels ~0.8, fronts ~0.5 - left and right alike, as theirs are),
   chamfered blocks, ambient-occlusion contact darkening, and soft drop shadows cast down-right
   from a height-map pass (`drop_shadows`), drawn only on the building. Belts are touching
   eight-sided rollers so they band like VFE's, with no gaps. Palette: dark grey frame,
   brownish recessed deck, warm-grey machinery, one muted teal, orange only as thin accents.
+* The repair center is square on square: a base deck carrying a raised 3x3 core that houses
+  the machinery, with every bay's belt running in under a chamber block on the core's side.
+  `repair_center_compare.png` sets it beside VFE's machining bay.
 * `before_after.png` compares the old code-drawn sprites with the 3D ones.
 
 The layout rules below (bay positions, spot colours, orientation, drawSize) still apply; the

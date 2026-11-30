@@ -33,10 +33,11 @@ OUTLINE = (24, 24, 24)
 # tone from a fixed light direction, chamfered (not rounded) blocks, contact darkening from
 # ambient occlusion instead of cast shadows, no noise. Set by render_building(style=...).
 STYLE = 'lit'
-FLAT_LIGHT = (-0.35, 0.35, 0.87)    # towards the light: upper left, mostly overhead
-FLAT_AMBIENT = 0.62                 # tone of a face turned away from it (the south fronts)
-FLAT_DIFFUSE = 0.44                 # top faces come out at ~1.0 of the base colour
-FLAT_AO = 0.40                      # how much contact darkening
+FLAT_LIGHT = (0.0, 0.10, 1.0)       # towards the light: overhead, as VFE shade (tops lightest,
+                                    # bevels ~0.8, fronts ~0.5 - left and right bevels alike)
+FLAT_AMBIENT = 0.36                 # tone of a face turned away from it
+FLAT_DIFFUSE = 0.64                 # top faces come out at ~1.0 of the base colour
+FLAT_AO = 0.15                      # how much contact darkening
 FLAT_AO_DIST = 0.30                 # over how far (cells)
 
 
@@ -351,8 +352,8 @@ def height_pass():
     scene.cycles.use_denoising = False
 
 
-SHADOW_STRENGTH = 0.34      # how dark a drop shadow is
-SHADOW_REACH = 0.75         # shadow length per unit of height (cells)
+SHADOW_STRENGTH = 0.26      # how dark a drop shadow is
+SHADOW_REACH = 0.60         # shadow length per unit of height (cells)
 
 
 def drop_shadows(rgba, height_png, px_per_cell):

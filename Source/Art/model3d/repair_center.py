@@ -1,59 +1,63 @@
-"""The industrial repair centre, modelled.
+"""The industrial repair centre, modelled in VFE Factory's style.
 
 Footprint 5x5 drawn at 6x6 (one cell larger, as VFE Factory's machines are), 128 px a cell.
-Built facing NORTH: the intake edge is the top. The bays sit on exactly the cells
-MenderSpots reads (Source/Art/verify_spots.py checks the rendered PNGs):
+Built facing NORTH: the intake edge is the top.
+
+Square on square: a low base deck, and on it a raised 3x3 CORE that houses the machinery
+(a slot down its middle where the work passes under a gantry, hoppers, tanks, motor
+housings). Every bay is a roller belt on the base deck that runs into a CHAMBER - a block on
+the core's side the belt disappears under - the way VFE's ports feed their machines.
+
+The bays sit on exactly the cells MenderSpots reads (Source/Art/verify_spots.py checks the
+rendered PNGs):
 
   intake edge (top)     green - CYAN - green      x = 1, 2, 3
   each flank            green x3                  rows z = 3, 2, 1 (counting up from the bottom)
   output edge (bottom)  red - ORANGE - red        x = 1, 2, 3
 
-Each bay is a roller channel cut into the deck with a coloured rail either side. The rails
-are emission, so their colour is exact whatever the light, and their tops are at REF - the
-height that lands on the footprint - so they sit where the checker samples them.
+Colours are the TOP-face tones, read off VFE's machining bay; the flat shader darkens bevels to
+~0.8 and fronts to ~0.5 of them, as theirs are. Rails and chevrons are emission (exact colour).
 """
-import math
-
 import bpy
 
 from render3d import box, cyl, mat, prism
 
 W = H = 5
-REF = 0.07          # rail top height: the footprint height
-DECK = 0.20         # chassis deck height
-BED = 0.035         # roller bed height inside a channel
+REF = 0.07          # rail top height: lands on the footprint
+BASE = 0.18         # base deck height
+CORE0, CORE1 = 1.0, 4.0     # the raised core's square
+CORE_H = 0.50       # core height above the base deck
+TOP = BASE + CORE_H
+BED = 0.035
 BED_HALF = 0.609 / 2
 RAIL_W = 0.055
-CUT_HALF = 0.40     # channel cut half-width (rails sit inside it, clear of the deck walls)
-BAY_IN = 0.72       # how far a bay runs in from the edge
-LIP = 0.06          # how far its lip stands out past the footprint
+CUT_HALF = 0.40
+LIP = 0.06
 CHAMFER = 0.30
-ROLLER_R = 0.0625    # touching rollers: the trough between two is the only line
-RIM = 0.16           # width of the raised frame round the deck
-PANEL_DROP = 0.04    # how far the deck panel sits below the frame
+ROLLER_R = 0.0625
+CH_OUT = 0.30       # how far a chamber stands out from the core
+CH_LOW = 0.13       # gap under a chamber the belt runs into (above the base deck)
+CH_H = 0.40         # chamber height above the base deck
 
 RAIL = {'green': (91, 175, 94), 'cyan': (72, 168, 178), 'orange': (175, 120, 65), 'red': (184, 78, 70)}
 
 
 def M():
-    # Muted VFE Factory palette (read off their assembler / machining bay): a dark grey frame, a
-    # brownish recessed deck, light warm-grey machinery, one desaturated teal accent.
     return {
-        'rim': mat('rim', (104, 104, 106), 0.6),
-        'deck': mat('deck', (106, 97, 90), 0.6),
-        'deck_dark': mat('deck_dark', (78, 74, 72), 0.6),
-        'housing': mat('housing', (170, 166, 162), 0.5),
-        'housing_top': mat('housing_top', (184, 180, 176), 0.45),
-        'casing': mat('casing', (128, 128, 130), 0.55),
-        'teal': mat('teal', (58, 104, 114), 0.45),
-        'teal_dark': mat('teal_dark', (34, 62, 70), 0.5),
-        'roller': mat('roller', (100, 106, 118), 0.35),
-        'bed': mat('bed', (40, 42, 46), 0.7),
-        'port': mat('port', (126, 126, 128), 0.5),
-        'slat': mat('slat', (74, 74, 78), 0.6),
-        'face': mat('face', (74, 70, 68), 0.6),
-        'steel': mat('steel_rc', (170, 172, 176), 0.3),
-        'accent': mat('accent_orange', (206, 128, 50), 0.45),
+        'deck': mat('deck', (100, 100, 100)),
+        'panel': mat('panel', (88, 80, 75)),
+        'core': mat('core', (112, 112, 114)),
+        'chamber': mat('chamber', (96, 96, 98)),
+        'dark': mat('dark', (40, 40, 42)),
+        'light': mat('light', (150, 146, 144)),
+        'edge': mat('edge', (166, 166, 166)),
+        'port': mat('port', (138, 134, 132)),
+        'teal': mat('teal', (48, 88, 100)),
+        'teal_dark': mat('teal_dark', (28, 50, 58)),
+        'roller': mat('roller', (92, 99, 110)),
+        'bed': mat('bed', (44, 46, 50)),
+        'slat': mat('slat', (70, 70, 72)),
+        'accent': mat('accent', (175, 120, 65)),
         'light_g': mat('light_green', (110, 230, 120), emit=True),
         'light_a': mat('light_amber', (250, 190, 80), emit=True),
     }
@@ -84,150 +88,158 @@ def frame_of(edge, idx):
 
 
 def rect(o, inward, along, d0, d1, a0, a1):
-    """Axis-aligned rectangle in a bay's frame: d along `inward`, a along `along`."""
     xs = [o[0] + inward[0] * d + along[0] * a for d in (d0, d1) for a in (a0, a1)]
     ys = [o[1] + inward[1] * d + along[1] * a for d in (d0, d1) for a in (a0, a1)]
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def channel(o, inward, along, d0, d1, m, rail_col=None, chevron=None):
-    """Roller bed and rails from depth d0 to d1 (cells in from the edge)."""
-    x0, y0, x1, y1 = rect(o, inward, along, d0, d1, -CUT_HALF, CUT_HALF)
-    box(x0, y0, 0.0, x1, y1, BED - 0.012, m['bed'], name='bed')
-    # rollers across the channel, one every eighth of a cell
-    n = int(round((d1 - d0) / 0.125))
+def rollers(o, inward, along, d0, d1, z, m, half=BED_HALF):
+    n = max(1, int(round((d1 - d0) / (2 * ROLLER_R))))
     for i in range(n):
         d = d0 + (i + 0.5) * (d1 - d0) / n
         cx, cy = o[0] + inward[0] * d, o[1] + inward[1] * d
         if along[0]:
-            cyl(cy, BED - 0.03, cx - BED_HALF, cx + BED_HALF, ROLLER_R, m['roller'], seg=8, axis='X', name='roller', smooth=False)
+            cyl(cy, z, cx - half, cx + half, ROLLER_R, m['roller'], seg=8, axis='X', name='roller', smooth=False)
         else:
-            cyl(cx, BED - 0.03, cy - BED_HALF, cy + BED_HALF, ROLLER_R, m['roller'], seg=8, axis='Y', name='roller', smooth=False)
-    rail = mat('rail_' + rail_col, RAIL[rail_col], emit=True) if rail_col else m['slat']
-    for side in (-1, 1):
-        a0 = side * BED_HALF
-        a1 = side * (BED_HALF + RAIL_W)
-        rx0, ry0, rx1, ry1 = rect(o, inward, along, d0, d1, min(a0, a1), max(a0, a1))
-        box(rx0, ry0, 0.0, rx1, ry1, REF, rail, name='rail')
-    if chevron:
-        col, d, point_in = chevron
-        cm = mat('chev_' + col, RAIL[col], emit=True)
-        s = 0.11
-        tip = s if point_in else -s
-        pts = [(d + tip, 0.0), (d - tip, -0.14), (d - tip * 0.3, 0.0), (d - tip, 0.14)]
-        world = [(o[0] + inward[0] * dd + along[0] * aa, o[1] + inward[1] * dd + along[1] * aa) for dd, aa in pts]
-        # keep counter-clockwise for prism()
-        area = sum(world[i][0] * world[(i + 1) % 4][1] - world[(i + 1) % 4][0] * world[i][1] for i in range(4))
-        if area < 0:
-            world.reverse()
-        prism(world, BED + 0.035, BED + 0.045, cm, 'chevron')
+            cyl(cx, z, cy - half, cy + half, ROLLER_R, m['roller'], seg=8, axis='Y', name='roller', smooth=False)
 
 
-def deck_with_cuts(m):
-    """A raised dark frame round a recessed brownish panel, as VFE's machines are built."""
-    panel = prism(octagon(0, 0, W, H, CHAMFER), 0.0, DECK - PANEL_DROP, m['deck'], 'deck_panel')
-    ring = prism(octagon(0, 0, W, H, CHAMFER), 0.0, DECK, m['rim'], 'deck_rim')
-    inner = prism(octagon(RIM, RIM, W - RIM, H - RIM, CHAMFER), -0.1, DECK + 0.1, None, 'rim_hole')
-    cutters = [inner]
+def chevron(o, inward, along, d, col, point_in, z):
+    cm = mat('chev_' + col, RAIL[col], emit=True)
+    s = 0.11
+    tip = s if point_in else -s
+    pts = [(d + tip, 0.0), (d - tip, -0.14), (d - tip * 0.3, 0.0), (d - tip, 0.14)]
+    world = [(o[0] + inward[0] * dd + along[0] * aa, o[1] + inward[1] * dd + along[1] * aa) for dd, aa in pts]
+    area = sum(world[i][0] * world[(i + 1) % 4][1] - world[(i + 1) % 4][0] * world[i][1] for i in range(4))
+    if area < 0:
+        world.reverse()
+    prism(world, z, z + 0.01, cm, 'chevron')
+
+
+def cut(target, cutters):
+    bpy.context.view_layer.objects.active = target
+    for c in cutters:
+        mod = target.modifiers.new('cut', 'BOOLEAN')
+        mod.operation = 'DIFFERENCE'
+        mod.solver = 'EXACT'
+        mod.object = c
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def base_deck(m):
+    deck = prism(octagon(0, 0, W, H, CHAMFER), 0.0, BASE, m['deck'], 'base')
+    cutters = []
     for edge, idx, col, flows_in in bays():
         o, inward, along = frame_of(edge, idx)
-        x0, y0, x1, y1 = rect(o, inward, along, -0.3, BAY_IN, -CUT_HALF, CUT_HALF)
-        cutters.append(box(x0, y0, BED - 0.05, x1, y1, DECK + 0.1, None, name='cut'))
-    cutters.append(box(2.5 - CUT_HALF, -0.3, BED - 0.05, 2.5 + CUT_HALF, H + 0.3, DECK + 0.1, None, name='cut'))
-    for target, cuts in ((ring, cutters), (panel, cutters[1:])):
-        bpy.context.view_layer.objects.active = target
-        for c in cuts:
-            mod = target.modifiers.new('cut', 'BOOLEAN')
-            mod.operation = 'DIFFERENCE'
-            mod.solver = 'EXACT'
-            mod.object = c
-            bpy.ops.object.modifier_apply(modifier=mod.name)
+        x0, y0, x1, y1 = rect(o, inward, along, -0.3, 1.25, -CUT_HALF, CUT_HALF)
+        cutters.append(box(x0, y0, BED - 0.05, x1, y1, BASE + 0.1, None, name='cut'))
+    cut(deck, cutters)
     for c in cutters:
         bpy.data.objects.remove(c, do_unlink=True)
-    # each bay gets a grey port frame round its mouth, standing on the rim like VFE's ports
-    for edge, idx, col, flows_in in bays():
-        o, inward, along = frame_of(edge, idx)
-        for side in (-1, 1):
-            a0, a1 = sorted((side * CUT_HALF, side * (CUT_HALF + 0.07)))
-            x0, y0, x1, y1 = rect(o, inward, along, -LIP, BAY_IN, a0, a1)
-            box(x0, y0, 0.0, x1, y1, DECK + 0.03, m['port'], bevel=0.012, name='port_cheek')
+    # brownish panels in the four free corners, as VFE inset their decks
+    for (x0, y0) in ((0.08, 0.08), (4.08, 0.08), (0.08, 4.08), (4.08, 4.08)):
+        prism(octagon(x0, y0, x0 + 0.84, y0 + 0.84, 0.16), BASE, BASE + 0.004, m['panel'], 'panel')
 
 
-def housing(x0, y0, x1, y1, h, m, top='housing_top', vents=True):
-    box(x0, y0, DECK, x1, y1, DECK + h, m['housing'], bevel=0.035, name='housing')
-    box(x0 + 0.06, y0 + 0.06, DECK + h, x1 - 0.06, y1 - 0.06, DECK + h + 0.025, m[top], bevel=0.02, name='housing_lid')
-    if vents:
-        for i in range(3):
-            yy = y0 + 0.16 + i * 0.06
-            box(x0 + 0.12, yy, DECK + h + 0.025, x0 + 0.34, yy + 0.025, DECK + h + 0.032, m['slat'], name='vent')
+def bay(edge, idx, col, flows_in, m):
+    o, inward, along = frame_of(edge, idx)
+    d_end = 1.2                                  # runs on under the chamber
+    x0, y0, x1, y1 = rect(o, inward, along, -LIP, d_end, -CUT_HALF, CUT_HALF)
+    box(x0, y0, 0.0, x1, y1, BED - 0.03, m['bed'], name='bed')
+    rollers(o, inward, along, -LIP, d_end, BED - 0.03, m)
+    rail = mat('rail_' + col, RAIL[col], emit=True)
+    for side in (-1, 1):
+        a0, a1 = sorted((side * BED_HALF, side * (BED_HALF + RAIL_W)))
+        rx0, ry0, rx1, ry1 = rect(o, inward, along, -LIP, d_end, a0, a1)
+        box(rx0, ry0, 0.0, rx1, ry1, REF, rail, name='rail')
+        # the port's grey cheek outside the rail, standing a little proud of the deck
+        c0, c1 = sorted((side * CUT_HALF, side * (CUT_HALF + 0.07)))
+        cx0, cy0, cx1, cy1 = rect(o, inward, along, -LIP, 1.0 - CH_OUT, c0, c1)
+        box(cx0, cy0, 0.0, cx1, cy1, BASE + 0.035, m['port'], bevel=0.012, name='cheek')
+    chevron(o, inward, along, 0.30, col, flows_in, BED + 0.035)
+    chamber(o, inward, along, m)
 
 
-def hopper(x0, y0, x1, y1, h, m):
-    """An open-topped teal bin: walls round a dark well."""
-    t = 0.07
-    base = DECK
-    box(x0, y0, base, x1, y1, base + h * 0.35, m['teal'], bevel=0.02, name='hopper_floor')
-    for (a, b, c, d) in ((x0, y0, x1, y0 + t), (x0, y1 - t, x1, y1), (x0, y0, x0 + t, y1), (x1 - t, y0, x1, y1)):
-        box(a, b, base, c, d, base + h, m['teal'], bevel=0.015, name='hopper_wall')
-    box(x0 + t, y0 + t, base + h * 0.35, x1 - t, y1 - t, base + h * 0.37, m['teal_dark'], name='hopper_well')
+def chamber(o, inward, along, m):
+    """A block on the core's side the belt runs in under: a lintel over the belt on two cheeks."""
+    d0, d1 = 1.0 - CH_OUT, 1.05
+    hw = CUT_HALF + 0.08
+    x0, y0, x1, y1 = rect(o, inward, along, d0, d1, -hw, hw)
+    box(x0, y0, BASE + CH_LOW, x1, y1, BASE + CH_H, m['chamber'], bevel=0.04, name='chamber')
+    for side in (-1, 1):
+        a0, a1 = sorted((side * CUT_HALF, side * hw))
+        cx0, cy0, cx1, cy1 = rect(o, inward, along, d0, d1, a0, a1)
+        box(cx0, cy0, 0.0, cx1, cy1, BASE + CH_LOW + 0.01, m['chamber'], name='chamber_cheek')
+    # a light frame strip along the chamber's outer edge, and the dark mouth under it
+    fx0, fy0, fx1, fy1 = rect(o, inward, along, d0 + 0.03, d0 + 0.09, -hw + 0.06, hw - 0.06)
+    box(fx0, fy0, BASE + CH_H, fx1, fy1, BASE + CH_H + 0.012, m['light'], name='chamber_strip')
+    mx0, my0, mx1, my1 = rect(o, inward, along, d0 + 0.02, d1, -CUT_HALF, CUT_HALF)
+    box(mx0, my0, BED + 0.04, mx1, my1, BASE + CH_LOW, m['dark'], name='chamber_mouth')
 
 
-def tank(cx, cy, r, h, m):
-    cyl(cx, cy, DECK, DECK + h, r, m['teal'], seg=48, bevel=0.03, name='tank')
-    cyl(cx, cy, DECK + h * 0.55, DECK + h * 0.62, r + 0.015, m['teal_dark'], seg=48, name='tank_band')
-    cyl(cx, cy, DECK + h, DECK + h + 0.04, r * 0.45, m['housing_top'], seg=32, bevel=0.01, name='tank_cap')
-    cyl(cx + r * 0.55, cy + r * 0.3, DECK + h, DECK + h + 0.03, 0.04, m['light_g'], seg=16, name='tank_light')
+def core(m):
+    c = box(CORE0, CORE0, BASE - 0.01, CORE1, CORE1, TOP, m['core'], bevel=0.07, name='core')
+    # the slot down the middle where the work passes, under the gantry
+    slot = box(2.5 - 0.36, 1.30, TOP - 0.22, 2.5 + 0.36, 3.70, TOP + 0.2, None, name='slot_cut')
+    cut(c, [slot])
+    bpy.data.objects.remove(slot, do_unlink=True)
+    box(2.5 - 0.36, 1.30, TOP - 0.24, 2.5 + 0.36, 3.70, TOP - 0.22, m['bed'], name='slot_floor')
+    o = (2.5, 1.30)
+    rollers(o, (0, 1), (1, 0), 0.0, 2.40, TOP - 0.24, m, half=0.30)
+    for x0 in (2.5 - 0.42, 2.5 + 0.36):
+        box(x0, 1.26, TOP, x0 + 0.06, 3.74, TOP + 0.03, m['edge'], name='slot_edge')
 
 
 def gantry(m):
-    y0, y1 = 2.15, 2.85
-    # dark working face under the bridge, either side of the belt
-    box(1.30, y0 - 0.15, DECK, 2.5 - CUT_HALF, y1 + 0.15, DECK + 0.01, m['face'], name='face')
-    box(2.5 + CUT_HALF, y0 - 0.15, DECK, 3.70, y1 + 0.15, DECK + 0.01, m['face'], name='face')
-    for x0 in (1.30, 3.35):
-        box(x0, y0, DECK, x0 + 0.35, y1, DECK + 0.78, m['housing'], bevel=0.03, name='gantry_post')
-    box(1.26, y0 + 0.08, DECK + 0.78, 3.74, y1 - 0.08, DECK + 0.92, m['housing'], bevel=0.035, name='gantry_bridge')
-    box(1.40, y0 + 0.16, DECK + 0.92, 3.60, y1 - 0.16, DECK + 0.94, m['slat'], name='gantry_track')
-    # tool head on the centre line, over the belt
-    box(2.28, y0 + 0.02, DECK + 0.62, 2.72, y1 - 0.02, DECK + 1.00, m['casing'], bevel=0.03, name='head')
-    box(2.33, y0 + 0.10, DECK + 1.00, 2.67, y1 - 0.10, DECK + 1.02, m['housing_top'], name='head_top')
-    box(2.33, y0 + 0.30, DECK + 1.02, 2.67, y0 + 0.36, DECK + 1.03, m['accent'], name='head_stripe')
-    cyl(2.5, 2.5, DECK + 0.40, DECK + 0.62, 0.05, m['steel'], seg=16, name='spindle')
-    for x in (1.42, 3.58):
-        cyl(x, y1 - 0.14, DECK + 0.92, DECK + 0.95, 0.03, m['light_a'], seg=12, name='gantry_light')
+    y0, y1 = 2.28, 2.72
+    for x0 in (1.98, 2.90):
+        box(x0, y0, TOP, x0 + 0.12, y1, TOP + 0.34, m['light'], bevel=0.02, name='gantry_post')
+    box(1.94, y0 + 0.02, TOP + 0.34, 3.06, y1 - 0.02, TOP + 0.44, m['light'], bevel=0.03, name='gantry_bridge')
+    box(2.30, y0 - 0.02, TOP + 0.20, 2.70, y1 + 0.02, TOP + 0.50, m['chamber'], bevel=0.035, name='head')
+    box(2.34, y0 + 0.16, TOP + 0.50, 2.66, y0 + 0.22, TOP + 0.51, m['accent'], name='head_stripe')
+    cyl(2.5, 2.5, TOP - 0.10, TOP + 0.20, 0.04, m['edge'], seg=12, name='spindle')
 
 
-def flank_casing(x0, x1, m):
-    box(x0, 1.05, DECK, x1, 3.95, DECK + 0.30, m['casing'], bevel=0.03, name='flank')
+def hopper(x0, y0, x1, y1, h, m):
+    t = 0.07
+    box(x0, y0, TOP, x1, y1, TOP + h * 0.3, m['teal'], bevel=0.02, name='hopper_floor')
+    for (a, b, c, d) in ((x0, y0, x1, y0 + t), (x0, y1 - t, x1, y1), (x0, y0, x0 + t, y1), (x1 - t, y0, x1, y1)):
+        box(a, b, TOP, c, d, TOP + h, m['teal'], bevel=0.015, name='hopper_wall')
+    box(x0 + t, y0 + t, TOP + h * 0.3, x1 - t, y1 - t, TOP + h * 0.32, m['teal_dark'], name='hopper_well')
+
+
+def tank(cx, cy, r, h, m):
+    cyl(cx, cy, TOP, TOP + h, r, m['teal'], seg=40, bevel=0.025, name='tank')
+    cyl(cx, cy, TOP + h * 0.5, TOP + h * 0.6, r + 0.012, m['teal_dark'], seg=40, name='tank_band')
+    cyl(cx, cy, TOP + h, TOP + h + 0.04, r * 0.45, m['light'], seg=24, bevel=0.01, name='tank_cap')
+    cyl(cx + r * 0.55, cy + r * 0.35, TOP + h, TOP + h + 0.02, 0.035, m['light_g'], seg=12, name='tank_light')
+
+
+def motor(x0, y0, x1, y1, m):
+    box(x0, y0, TOP, x1, y1, TOP + 0.22, m['light'], bevel=0.04, name='motor')
     for i in range(3):
-        yc = 1.5 + i
-        for k in range(4):
-            yy = yc - 0.15 + k * 0.08
-            box(x0 + 0.07, yy, DECK + 0.30, x1 - 0.07, yy + 0.035, DECK + 0.31, m['slat'], name='flank_slat')
+        yy = y0 + 0.18 + i * 0.09
+        box(x0 + 0.12, yy, TOP + 0.22, x1 - 0.12, yy + 0.04, TOP + 0.23, m['slat'], name='motor_vent')
+
+
+def corner_unit(x0, y0, m):
+    pts = octagon(x0 + 0.18, y0 + 0.18, x0 + 0.70, y0 + 0.70, 0.12)
+    prism(pts, BASE, BASE + 0.24, m['light'], 'corner_unit')
+    prism(octagon(x0 + 0.27, y0 + 0.27, x0 + 0.61, y0 + 0.61, 0.08), BASE + 0.24, BASE + 0.26, m['port'], 'corner_cap')
 
 
 def build():
     m = M()
-    deck_with_cuts(m)
-    # bay channels and lips
-    for edge, idx, col, flows_in in bays():
-        o, inward, along = frame_of(edge, idx)
-        channel(o, inward, along, -LIP, BAY_IN, m, rail_col=col, chevron=(col, 0.30, flows_in))
-    # the through-belt inside the machine (plain rails), between the intake and output bays
-    o, inward, along = frame_of('S', 2)
-    channel(o, inward, along, BAY_IN, H - BAY_IN, m)
-    # structures, mirror-symmetric about x = 2.5
-    for (x0, x1) in ((0.12, 0.88), (4.12, 4.88)):
-        housing(x0 + 0.06, 4.12, x1, 4.84, 0.42, m)
-        housing(x0 + 0.06, 0.16, x1, 0.88, 0.42, m)
-    flank_casing(0.78, 1.16, m)
-    flank_casing(3.84, 4.22, m)
-    hopper(1.18, 3.20, 1.86, 4.22, 0.50, m)
-    hopper(3.14, 3.20, 3.82, 4.22, 0.50, m)
-    tank(1.55, 1.30, 0.36, 0.62, m)
-    tank(3.45, 1.30, 0.36, 0.62, m)
+    base_deck(m)
+    for spec in bays():
+        bay(*spec, m)
+    core(m)
     gantry(m)
-    # a low guard either side of the through-belt where nothing else stands
-    for x0 in (2.5 - CUT_HALF - 0.06, 2.5 + CUT_HALF):
-        box(x0, 0.78, DECK, x0 + 0.06, 2.0, DECK + 0.05, m['deck_dark'], name='guard')
-        box(x0, 3.0, DECK, x0 + 0.06, 4.22, DECK + 0.05, m['deck_dark'], name='guard')
+    hopper(1.22, 3.05, 1.96, 3.80, 0.34, m)
+    hopper(3.04, 3.05, 3.78, 3.80, 0.34, m)
+    tank(1.60, 1.60, 0.32, 0.36, m)
+    tank(3.40, 1.60, 0.32, 0.36, m)
+    motor(1.20, 2.08, 1.96, 2.86, m)
+    motor(3.04, 2.08, 3.80, 2.86, m)
+    for (x0, y0) in ((0.08, 0.08), (4.08, 0.08), (0.08, 4.08), (4.08, 4.08)):
+        corner_unit(x0, y0, m)
