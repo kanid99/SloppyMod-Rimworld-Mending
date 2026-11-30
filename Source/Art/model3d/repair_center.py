@@ -28,25 +28,32 @@ CUT_HALF = 0.40     # channel cut half-width (rails sit inside it, clear of the 
 BAY_IN = 0.72       # how far a bay runs in from the edge
 LIP = 0.06          # how far its lip stands out past the footprint
 CHAMFER = 0.30
+ROLLER_R = 0.0625    # touching rollers: the trough between two is the only line
+RIM = 0.16           # width of the raised frame round the deck
+PANEL_DROP = 0.04    # how far the deck panel sits below the frame
 
 RAIL = {'green': (91, 175, 94), 'cyan': (72, 168, 178), 'orange': (175, 120, 65), 'red': (184, 78, 70)}
 
 
 def M():
+    # Muted VFE Factory palette (read off their assembler / machining bay): a dark grey frame, a
+    # brownish recessed deck, light warm-grey machinery, one desaturated teal accent.
     return {
-        'deck': mat('deck', (132, 128, 126), 0.6),
-        'deck_dark': mat('deck_dark', (96, 94, 94), 0.6),
-        'housing': mat('housing', (166, 162, 158), 0.5),
-        'housing_top': mat('housing_top', (182, 178, 174), 0.45),
-        'casing': mat('casing', (112, 112, 116), 0.55),
-        'teal': mat('teal', (76, 116, 122), 0.45),
-        'teal_dark': mat('teal_dark', (48, 76, 82), 0.5),
-        'roller': mat('roller', (92, 100, 112), 0.35),
-        'bed': mat('bed', (44, 46, 50), 0.7),
-        'slat': mat('slat', (70, 70, 74), 0.6),
-        'face': mat('face', (40, 40, 44), 0.6),
-        'steel': mat('steel_rc', (176, 180, 186), 0.3),
-        'accent': mat('accent_orange', (214, 132, 52), 0.45),
+        'rim': mat('rim', (104, 104, 106), 0.6),
+        'deck': mat('deck', (106, 97, 90), 0.6),
+        'deck_dark': mat('deck_dark', (78, 74, 72), 0.6),
+        'housing': mat('housing', (170, 166, 162), 0.5),
+        'housing_top': mat('housing_top', (184, 180, 176), 0.45),
+        'casing': mat('casing', (128, 128, 130), 0.55),
+        'teal': mat('teal', (58, 104, 114), 0.45),
+        'teal_dark': mat('teal_dark', (34, 62, 70), 0.5),
+        'roller': mat('roller', (100, 106, 118), 0.35),
+        'bed': mat('bed', (40, 42, 46), 0.7),
+        'port': mat('port', (126, 126, 128), 0.5),
+        'slat': mat('slat', (74, 74, 78), 0.6),
+        'face': mat('face', (74, 70, 68), 0.6),
+        'steel': mat('steel_rc', (170, 172, 176), 0.3),
+        'accent': mat('accent_orange', (206, 128, 50), 0.45),
         'light_g': mat('light_green', (110, 230, 120), emit=True),
         'light_a': mat('light_amber', (250, 190, 80), emit=True),
     }
@@ -93,9 +100,9 @@ def channel(o, inward, along, d0, d1, m, rail_col=None, chevron=None):
         d = d0 + (i + 0.5) * (d1 - d0) / n
         cx, cy = o[0] + inward[0] * d, o[1] + inward[1] * d
         if along[0]:
-            cyl(cy, BED - 0.012, cx - BED_HALF, cx + BED_HALF, 0.05, m['roller'], seg=16, axis='X', name='roller')
+            cyl(cy, BED - 0.03, cx - BED_HALF, cx + BED_HALF, ROLLER_R, m['roller'], seg=8, axis='X', name='roller', smooth=False)
         else:
-            cyl(cx, BED - 0.012, cy - BED_HALF, cy + BED_HALF, 0.05, m['roller'], seg=16, axis='Y', name='roller')
+            cyl(cx, BED - 0.03, cy - BED_HALF, cy + BED_HALF, ROLLER_R, m['roller'], seg=8, axis='Y', name='roller', smooth=False)
     rail = mat('rail_' + rail_col, RAIL[rail_col], emit=True) if rail_col else m['slat']
     for side in (-1, 1):
         a0 = side * BED_HALF
@@ -117,25 +124,33 @@ def channel(o, inward, along, d0, d1, m, rail_col=None, chevron=None):
 
 
 def deck_with_cuts(m):
-    deck = prism(octagon(0, 0, W, H, CHAMFER), 0.0, DECK, m['deck'], 'deck')
-    cutters = []
+    """A raised dark frame round a recessed brownish panel, as VFE's machines are built."""
+    panel = prism(octagon(0, 0, W, H, CHAMFER), 0.0, DECK - PANEL_DROP, m['deck'], 'deck_panel')
+    ring = prism(octagon(0, 0, W, H, CHAMFER), 0.0, DECK, m['rim'], 'deck_rim')
+    inner = prism(octagon(RIM, RIM, W - RIM, H - RIM, CHAMFER), -0.1, DECK + 0.1, None, 'rim_hole')
+    cutters = [inner]
     for edge, idx, col, flows_in in bays():
         o, inward, along = frame_of(edge, idx)
         x0, y0, x1, y1 = rect(o, inward, along, -0.3, BAY_IN, -CUT_HALF, CUT_HALF)
         cutters.append(box(x0, y0, BED - 0.05, x1, y1, DECK + 0.1, None, name='cut'))
-    # the through-belt down the middle
     cutters.append(box(2.5 - CUT_HALF, -0.3, BED - 0.05, 2.5 + CUT_HALF, H + 0.3, DECK + 0.1, None, name='cut'))
-    bpy.context.view_layer.objects.active = deck
-    for c in cutters:
-        mod = deck.modifiers.new('cut', 'BOOLEAN')
-        mod.operation = 'DIFFERENCE'
-        mod.solver = 'EXACT'
-        mod.object = c
-        bpy.ops.object.modifier_apply(modifier=mod.name)
+    for target, cuts in ((ring, cutters), (panel, cutters[1:])):
+        bpy.context.view_layer.objects.active = target
+        for c in cuts:
+            mod = target.modifiers.new('cut', 'BOOLEAN')
+            mod.operation = 'DIFFERENCE'
+            mod.solver = 'EXACT'
+            mod.object = c
+            bpy.ops.object.modifier_apply(modifier=mod.name)
     for c in cutters:
         bpy.data.objects.remove(c, do_unlink=True)
-    # a dark seam band round the deck edge
-    return deck
+    # each bay gets a grey port frame round its mouth, standing on the rim like VFE's ports
+    for edge, idx, col, flows_in in bays():
+        o, inward, along = frame_of(edge, idx)
+        for side in (-1, 1):
+            a0, a1 = sorted((side * CUT_HALF, side * (CUT_HALF + 0.07)))
+            x0, y0, x1, y1 = rect(o, inward, along, -LIP, BAY_IN, a0, a1)
+            box(x0, y0, 0.0, x1, y1, DECK + 0.03, m['port'], bevel=0.012, name='port_cheek')
 
 
 def housing(x0, y0, x1, y1, h, m, top='housing_top', vents=True):
@@ -175,7 +190,8 @@ def gantry(m):
     box(1.40, y0 + 0.16, DECK + 0.92, 3.60, y1 - 0.16, DECK + 0.94, m['slat'], name='gantry_track')
     # tool head on the centre line, over the belt
     box(2.28, y0 + 0.02, DECK + 0.62, 2.72, y1 - 0.02, DECK + 1.00, m['casing'], bevel=0.03, name='head')
-    box(2.33, y0 + 0.10, DECK + 1.00, 2.67, y1 - 0.10, DECK + 1.02, m['accent'], name='head_top')
+    box(2.33, y0 + 0.10, DECK + 1.00, 2.67, y1 - 0.10, DECK + 1.02, m['housing_top'], name='head_top')
+    box(2.33, y0 + 0.30, DECK + 1.02, 2.67, y0 + 0.36, DECK + 1.03, m['accent'], name='head_stripe')
     cyl(2.5, 2.5, DECK + 0.40, DECK + 0.62, 0.05, m['steel'], seg=16, name='spindle')
     for x in (1.42, 3.58):
         cyl(x, y1 - 0.14, DECK + 0.92, DECK + 0.95, 0.03, m['light_a'], seg=12, name='gantry_light')

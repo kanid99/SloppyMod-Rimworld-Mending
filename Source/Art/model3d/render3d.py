@@ -29,6 +29,16 @@ from mathutils import Vector
 K = 0.25            # northward lean per unit of height (the oblique)
 OUTLINE = (24, 24, 24)
 
+# 'lit': physically lit Cycles render (the benches). 'flat': VFE Factory's look - every face one
+# tone from a fixed light direction, chamfered (not rounded) blocks, contact darkening from
+# ambient occlusion instead of cast shadows, no noise. Set by render_building(style=...).
+STYLE = 'lit'
+FLAT_LIGHT = (-0.35, 0.35, 0.87)    # towards the light: upper left, mostly overhead
+FLAT_AMBIENT = 0.62                 # tone of a face turned away from it (the south fronts)
+FLAT_DIFFUSE = 0.44                 # top faces come out at ~1.0 of the base colour
+FLAT_AO = 0.40                      # how much contact darkening
+FLAT_AO_DIST = 0.30                 # over how far (cells)
+
 
 # ----------------------------------------------------------------- scene
 
@@ -83,6 +93,8 @@ def mat(name, color, rough=0.55, metal=0.0, emit=False):
         sh.inputs['Color'].default_value = lin
         sh.inputs['Strength'].default_value = 1.0
         nt.links.new(sh.outputs[0], out.inputs['Surface'])
+    elif STYLE == 'flat':
+        _flat_nodes(nt, out, lin)
     else:
         sh = nt.nodes.new('ShaderNodeBsdfPrincipled')
         sh.inputs['Base Color'].default_value = lin
@@ -92,6 +104,50 @@ def mat(name, color, rough=0.55, metal=0.0, emit=False):
     m['stuff'] = 0
     _mats[name] = m
     return m
+
+
+def _flat_nodes(nt, out, lin):
+    """Emission = colour x (ambient + diffuse x max(0, N.L)) x AO mix: one tone per face."""
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    dot = nt.nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    L = Vector(FLAT_LIGHT).normalized()
+    dot.inputs[1].default_value = (L.x, L.y, L.z)
+    nt.links.new(geo.outputs['Normal'], dot.inputs[0])
+    clamp = nt.nodes.new('ShaderNodeMath')
+    clamp.operation = 'MAXIMUM'
+    clamp.inputs[1].default_value = 0.0
+    nt.links.new(dot.outputs['Value'], clamp.inputs[0])
+    lit = nt.nodes.new('ShaderNodeMath')
+    lit.operation = 'MULTIPLY_ADD'
+    lit.inputs[1].default_value = FLAT_DIFFUSE
+    lit.inputs[2].default_value = FLAT_AMBIENT
+    nt.links.new(clamp.outputs[0], lit.inputs[0])
+    ao = nt.nodes.new('ShaderNodeAmbientOcclusion')
+    ao.inputs['Distance'].default_value = FLAT_AO_DIST
+    ao.samples = 16
+    aomix = nt.nodes.new('ShaderNodeMath')
+    aomix.operation = 'MULTIPLY_ADD'
+    aomix.inputs[1].default_value = FLAT_AO
+    aomix.inputs[2].default_value = 1.0 - FLAT_AO
+    nt.links.new(ao.outputs['AO'], aomix.inputs[0])
+    tone = nt.nodes.new('ShaderNodeMath')
+    tone.operation = 'MULTIPLY'
+    nt.links.new(lit.outputs[0], tone.inputs[0])
+    nt.links.new(aomix.outputs[0], tone.inputs[1])
+    col = nt.nodes.new('ShaderNodeMix')
+    col.data_type = 'RGBA'
+    col.blend_type = 'MULTIPLY'
+    col.inputs['Factor'].default_value = 1.0
+    col.inputs['A'].default_value = lin
+    # tone as a grey colour
+    comb = nt.nodes.new('ShaderNodeCombineColor')
+    for i in range(3):
+        nt.links.new(tone.outputs[0], comb.inputs[i])
+    nt.links.new(comb.outputs[0], col.inputs['B'])
+    em = nt.nodes.new('ShaderNodeEmission')
+    nt.links.new(col.outputs['Result'], em.inputs['Color'])
+    nt.links.new(em.outputs[0], out.inputs['Surface'])
 
 
 def stuff_mat(name='stuff', color=(205, 205, 205), rough=0.6):
@@ -125,15 +181,16 @@ def box(x0, y0, z0, x1, y1, z1, material, bevel=0.0, name='box'):
         v.co.y = y0 + (v.co.y + 0.5) * (y1 - y0)
         v.co.z = z0 + (v.co.z + 0.5) * (z1 - z0)
     if bevel > 0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=3, affect='EDGES', profile=0.5)
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1 if STYLE == 'flat' else 3,
+                        affect='EDGES', profile=0.5)
     bm.to_mesh(me)
     bm.free()
     for p in me.polygons:
-        p.use_smooth = bevel > 0
+        p.use_smooth = bevel > 0 and STYLE != 'flat'
     return _link(bpy.data.objects.new(name, me), material)
 
 
-def cyl(cx, cy, z0, z1, r, material, seg=32, name='cyl', bevel=0.0, axis='Z'):
+def cyl(cx, cy, z0, z1, r, material, seg=32, name='cyl', bevel=0.0, axis='Z', smooth=True):
     """A cylinder standing on z0 (axis Z) or lying along X / Y centred at height (z0+z1)/2
     with radius r - for a lying one z0/z1 give the extent along its axis instead."""
     me = bpy.data.meshes.new(name)
@@ -155,7 +212,7 @@ def cyl(cx, cy, z0, z1, r, material, seg=32, name='cyl', bevel=0.0, axis='Z'):
     bm.to_mesh(me)
     bm.free()
     for p in me.polygons:
-        p.use_smooth = abs(p.normal.dot(Vector((0, 0, 1) if axis == 'Z' else (1, 0, 0) if axis == 'X' else (0, 1, 0)))) < 0.9
+        p.use_smooth = smooth and abs(p.normal.dot(Vector((0, 0, 1) if axis == 'Z' else (1, 0, 0) if axis == 'X' else (0, 1, 0)))) < 0.9
     return _link(bpy.data.objects.new(name, me), material)
 
 
@@ -263,14 +320,76 @@ def mask_pass():
     scene.cycles.use_denoising = False
 
 
+def height_pass():
+    """Swap every material for emission = height (z / 2), rendered raw: a height map for the
+    drop shadows the flat style draws in post."""
+    m = bpy.data.materials.new('_height')
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(geo.outputs['Position'], sep.inputs[0])
+    half = nt.nodes.new('ShaderNodeMath')
+    half.operation = 'MULTIPLY'
+    half.inputs[1].default_value = 0.5
+    nt.links.new(sep.outputs['Z'], half.inputs[0])
+    comb = nt.nodes.new('ShaderNodeCombineColor')
+    for i in range(3):
+        nt.links.new(half.outputs[0], comb.inputs[i])
+    em = nt.nodes.new('ShaderNodeEmission')
+    nt.links.new(comb.outputs[0], em.inputs['Color'])
+    nt.links.new(em.outputs[0], out.inputs['Surface'])
+    for obj in bpy.context.scene.objects:
+        if obj.type == 'MESH':
+            for i in range(len(obj.data.materials)):
+                obj.data.materials[i] = m
+    scene = bpy.context.scene
+    scene.view_settings.view_transform = 'Raw'
+    scene.cycles.samples = 4
+    scene.cycles.use_denoising = False
+
+
+SHADOW_STRENGTH = 0.34      # how dark a drop shadow is
+SHADOW_REACH = 0.75         # shadow length per unit of height (cells)
+
+
+def drop_shadows(rgba, height_png, px_per_cell):
+    """Soft shadows cast down and to the right (light from the upper left), from a height map.
+    Only drawn on the building itself: the ground shadow is RimWorld's own."""
+    from PIL import Image, ImageFilter
+    hm = Image.open(height_png)
+    hm = hm.resize(rgba.size, Image.BILINEAR)
+    H = np.asarray(hm.convert('RGBA'), dtype=np.float32)[..., 0] / 255.0 * 2.0
+    a = np.asarray(rgba).astype(np.float32)
+    alpha = a[..., 3] / 255.0
+    H = np.where(alpha > 0.5, H, 0.0)
+    h, w = H.shape
+    sh = np.zeros_like(H)
+    reach = int(H.max() * SHADOW_REACH * px_per_cell) + 2
+    for k in range(1, reach):
+        d = k * 1.414 / px_per_cell
+        occ = np.zeros_like(H)
+        occ[k:, k:] = H[:-k, :-k]
+        drop = occ - d / SHADOW_REACH - H
+        sh = np.maximum(sh, np.clip(drop / 0.04, 0, 1))
+    shimg = Image.fromarray((sh * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(px_per_cell / 64.0))
+    sh = np.asarray(shimg).astype(np.float32) / 255.0
+    a[..., :3] *= (1.0 - SHADOW_STRENGTH * sh)[..., None]
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGBA')
+
+
 # ----------------------------------------------------------------- post
 
-def finish(raw_path, out_path, supersample=2, outline_px=3, mask=False):
+def finish(raw_path, out_path, supersample=2, outline_px=3, mask=False, height_png=None, px_per_cell=128):
     """Downsample the supersampled render and draw the dark outline round the silhouette."""
     from PIL import Image, ImageFilter
     im = Image.open(raw_path).convert('RGBA')
     w, h = im.size
     small = im.resize((w // supersample, h // supersample), Image.LANCZOS)
+    if height_png and not mask:
+        small = drop_shadows(small, height_png, px_per_cell)
     if mask:
         a = np.asarray(small).astype(np.float32)
         rgb = np.where(a[..., :1] > 127, [255, 0, 0], [0, 0, 0]).astype(np.uint8)
@@ -290,18 +409,23 @@ def finish(raw_path, out_path, supersample=2, outline_px=3, mask=False):
 
 
 def render_building(build, out_base, draw_w, draw_h, fp_w, fp_h, ref_height, px_per_cell,
-                    rotations, supersample=2, outline_px=3, masks=False, tmp='/tmp', samples=None):
+                    rotations, supersample=2, outline_px=3, masks=False, tmp='/tmp', samples=None, style='lit'):
     """Build the model once per rotation and render it.
 
     `build()` makes the model with its footprint from (0,0) to (fp_w, fp_h), facing north.
     `rotations` maps a file suffix (north/east/south) to quarter turns clockwise. East's
     canvas is the north canvas turned on its side.
     """
+    global STYLE
+    STYLE = style
     written = []
     for suffix, turns in rotations.items():
         for want_mask in ([False, True] if masks else [False]):
             reset()
             _mats.clear()
+            if style == 'flat':
+                bpy.context.scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0
+                bpy.data.objects['Sun'].hide_render = True
             if samples:
                 bpy.context.scene.cycles.samples = samples
             build()
@@ -314,7 +438,12 @@ def render_building(build, out_base, draw_w, draw_h, fp_w, fp_h, ref_height, px_
                 mask_pass()
             raw = os.path.join(tmp, f'raw_{os.path.basename(out_base)}_{suffix or "single"}{"m" if want_mask else ""}.png')
             render_to(raw)
+            hraw = None
+            if style == 'flat' and not want_mask:
+                hraw = raw.replace('.png', '_height.png')
+                height_pass()
+                render_to(hraw)
             out = f'{out_base}_{suffix}{"m" if want_mask else ""}.png' if suffix else f'{out_base}.png'
-            finish(raw, out, supersample, outline_px, mask=want_mask)
+            finish(raw, out, supersample, outline_px, mask=want_mask, height_png=hraw, px_per_cell=px_per_cell)
             written.append(out)
     return written
