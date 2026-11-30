@@ -13,8 +13,13 @@ namespace MendingMod
     {
         protected abstract StuffCategoryDef Category { get; }
 
+        protected virtual bool AppliesTo(ThingDef def) => def.IsApparel || def.IsWeapon;
+
         public override bool Matches(Thing t)
         {
+            if (t == null || !AppliesTo(t.def))
+                return false;
+
             ThingDef material = MendingUtility.MainMaterial(t);
             return material != null && material.stuffProps != null && material.stuffProps.categories != null
                 && material.stuffProps.categories.Contains(Category);
@@ -22,18 +27,20 @@ namespace MendingMod
 
         public override bool CanEverMatch(ThingDef def)
         {
-            return def.IsApparel || def.IsWeapon;
+            return def != null && AppliesTo(def);
         }
     }
 
     public class SpecialThingFilterWorker_MadeOfCloth : SpecialThingFilterWorker_MadeOf
     {
         protected override StuffCategoryDef Category => StuffCategoryDefOf.Fabric;
+        protected override bool AppliesTo(ThingDef def) => def.IsApparel;
     }
 
     public class SpecialThingFilterWorker_MadeOfLeather : SpecialThingFilterWorker_MadeOf
     {
         protected override StuffCategoryDef Category => StuffCategoryDefOf.Leathery;
+        protected override bool AppliesTo(ThingDef def) => def.IsApparel;
     }
 
     public class SpecialThingFilterWorker_MadeOfMetal : SpecialThingFilterWorker_MadeOf
@@ -41,8 +48,28 @@ namespace MendingMod
         protected override StuffCategoryDef Category => StuffCategoryDefOf.Metallic;
     }
 
+    public class SpecialThingFilterWorker_MadeOfMetal_Apparel : SpecialThingFilterWorker_MadeOfMetal
+    {
+        protected override bool AppliesTo(ThingDef def) => def.IsApparel;
+    }
+
+    public class SpecialThingFilterWorker_MadeOfMetal_Weapons : SpecialThingFilterWorker_MadeOfMetal
+    {
+        protected override bool AppliesTo(ThingDef def) => def.IsWeapon;
+    }
+
     public class SpecialThingFilterWorker_MadeOfWood : SpecialThingFilterWorker_MadeOf
     {
         protected override StuffCategoryDef Category => StuffCategoryDefOf.Woody;
+    }
+
+    public class SpecialThingFilterWorker_MadeOfWood_Apparel : SpecialThingFilterWorker_MadeOfWood
+    {
+        protected override bool AppliesTo(ThingDef def) => def.IsApparel;
+    }
+
+    public class SpecialThingFilterWorker_MadeOfWood_Weapons : SpecialThingFilterWorker_MadeOfWood
+    {
+        protected override bool AppliesTo(ThingDef def) => def.IsWeapon;
     }
 }

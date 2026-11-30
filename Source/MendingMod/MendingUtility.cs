@@ -652,7 +652,7 @@ namespace MendingMod
 
         private static bool TryRollQualityDrop(Thing item, float missingHpFraction, float skillFactor, float severityScale)
         {
-            if (!item.TryGetQuality(out QualityCategory quality))
+            if (!item.TryGetQuality(out QualityCategory quality) || quality <= QualityCategory.Awful)
                 return false;
 
             float qualityFactor = ((int)quality + 1) / 7f;

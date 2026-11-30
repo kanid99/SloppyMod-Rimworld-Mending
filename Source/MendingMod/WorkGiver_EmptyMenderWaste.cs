@@ -75,11 +75,12 @@ namespace MendingMod
         {
             this.FailOnDestroyedNullOrForbidden(BuildingInd);
             this.FailOnBurningImmobile(BuildingInd);
-            // Someone else may have emptied it, or the player may have hit the gizmo, between the
-            // job being handed out and the pawn arriving.
-            this.FailOn(() => Buffer?.IsFull != true);
 
-            yield return Toils_Goto.GotoThing(BuildingInd, PathEndMode.Touch);
+            // Someone else may have emptied it, or the player may have hit the gizmo, between the
+            // job being handed out and the pawn arriving. Checked per toil rather than globally so
+            // dumping in the final toil does not fail the job when IsFull becomes false.
+            yield return Toils_Goto.GotoThing(BuildingInd, PathEndMode.Touch)
+                .FailOn(() => Buffer?.IsFull != true);
 
             Toil empty = new Toil
             {
@@ -87,8 +88,14 @@ namespace MendingMod
                 defaultCompleteMode = ToilCompleteMode.Delay,
             };
             empty.WithProgressBarToilDelay(BuildingInd);
-            empty.AddFinishAction(() => Buffer?.DumpBufferedWaste());
+            empty.FailOn(() => Buffer?.IsFull != true);
             yield return empty;
+
+            yield return new Toil
+            {
+                initAction = () => Buffer?.DumpBufferedWaste(),
+                defaultCompleteMode = ToilCompleteMode.Instant,
+            };
         }
 
         private CompMenderWasteBuffer Buffer =>

@@ -27,7 +27,7 @@
     <parentCategory>Apparel</parentCategory>
     <allowedByDefault>true</allowedByDefault>
     <saveKey>dmAllowMadeOfMetalApparel</saveKey>
-    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfMetal</workerClass>
+    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfMetal_Apparel</workerClass>
   </SpecialThingFilterDef>
   <SpecialThingFilterDef>
     <defName>DM_AllowMadeOfWood_Apparel</defName>
@@ -36,7 +36,7 @@
     <parentCategory>Apparel</parentCategory>
     <allowedByDefault>true</allowedByDefault>
     <saveKey>dmAllowMadeOfWoodApparel</saveKey>
-    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfWood</workerClass>
+    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfWood_Apparel</workerClass>
   </SpecialThingFilterDef>
   <SpecialThingFilterDef>
     <defName>DM_AllowMadeOfMetal_Weapons</defName>
@@ -45,7 +45,7 @@
     <parentCategory>Weapons</parentCategory>
     <allowedByDefault>true</allowedByDefault>
     <saveKey>dmAllowMadeOfMetalWeapons</saveKey>
-    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfMetal</workerClass>
+    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfMetal_Weapons</workerClass>
   </SpecialThingFilterDef>
   <SpecialThingFilterDef>
     <defName>DM_AllowMadeOfWood_Weapons</defName>
@@ -54,7 +54,7 @@
     <parentCategory>Weapons</parentCategory>
     <allowedByDefault>true</allowedByDefault>
     <saveKey>dmAllowMadeOfWoodWeapons</saveKey>
-    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfWood</workerClass>
+    <workerClass>MendingMod.SpecialThingFilterWorker_MadeOfWood_Weapons</workerClass>
   </SpecialThingFilterDef>
 
 </Defs>

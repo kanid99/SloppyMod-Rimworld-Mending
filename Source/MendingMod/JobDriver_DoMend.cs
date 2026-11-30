@@ -27,6 +27,16 @@ namespace MendingMod
 
         private const int MinWorkTicks = 600;
 
+        // Saved because CollectIngredientsToils pops the target out of targetQueueB once hauled,
+        // so reloading mid-job would otherwise lose it when MakeNewToils runs again.
+        private Thing mendTarget;
+
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            Scribe_References.Look(ref mendTarget, "mendTarget");
+        }
+
         protected override IEnumerable<Toil> MakeNewToils()
         {
             this.FailOnDestroyedNullOrForbidden(BillGiverInd);
@@ -41,11 +51,14 @@ namespace MendingMod
 
             // A recycle target need not be damaged, so it is found by position instead: it is
             // always first in the queue, where WorkGiver_Mend puts it.
-            Thing mendTarget = Recycling
-                ? job.GetTargetQueue(IngredientInd).Select(t => t.Thing).FirstOrDefault(t => t != null)
-                : job.GetTargetQueue(IngredientInd)
-                    .Select(t => t.Thing)
-                    .FirstOrDefault(t => t != null && t.def.useHitPoints && t.HitPoints < t.MaxHitPoints);
+            if (mendTarget == null)
+            {
+                mendTarget = Recycling
+                    ? job.GetTargetQueue(IngredientInd).Select(t => t.Thing).FirstOrDefault(t => t != null)
+                    : job.GetTargetQueue(IngredientInd)
+                        .Select(t => t.Thing)
+                        .FirstOrDefault(t => t != null && t.def.useHitPoints && t.HitPoints < t.MaxHitPoints);
+            }
 
             foreach (Toil toil in CollectIngredientsToils(IngredientInd, BillGiverInd, IngredientPlaceCellInd))
                 yield return toil;
@@ -55,7 +68,7 @@ namespace MendingMod
             // did) made the bar's progress -Infinity and nothing drew. Setting it here also lets
             // the driver seed ticksLeftThisToil itself, which is what Delay mode expects.
             Toil work = new Toil();
-            work.defaultDuration = WorkTicksFor(mendTarget);
+            work.defaultDuration = WorkTicksFor();
             work.defaultCompleteMode = ToilCompleteMode.Delay;
             work.WithProgressBarToilDelay(BillGiverInd);
             work.WithEffect(() => job.bill.recipe.effectWorking, BillGiverInd);
@@ -63,12 +76,12 @@ namespace MendingMod
             work.activeSkill = () => job.bill.recipe.workSkill;
             yield return work;
 
-            yield return FinishMendToil(mendTarget);
+            yield return FinishMendToil();
         }
 
         private bool Recycling => MendJobMaker.IsRecycleRecipe(job.bill?.recipe);
 
-        private int WorkTicksFor(Thing mendTarget)
+        private int WorkTicksFor()
         {
             float workAmount = mendTarget == null ? 300f
                 : Recycling ? MendingUtility.RecycleWorkAmount(mendTarget)
@@ -85,7 +98,7 @@ namespace MendingMod
             return Mathf.Max(MinWorkTicks, Mathf.RoundToInt(workAmount / Mathf.Max(0.01f, speed)));
         }
 
-        private Toil FinishMendToil(Thing mendTarget)
+        private Toil FinishMendToil()
         {
             Toil toil = new Toil();
             toil.initAction = () =>
@@ -156,9 +169,15 @@ namespace MendingMod
 
             IntVec3 foundCell = IntVec3.Invalid;
             if (job.bill.GetStoreMode() == BillStoreModeDefOf.BestStockpile)
+            {
                 StoreUtility.TryFindBestBetterStoreCellFor(mendTarget, actor, actor.Map, StoragePriority.Unstored, actor.Faction, out foundCell);
+            }
             else if (job.bill.GetStoreMode() == BillStoreModeDefOf.SpecificStockpile)
-                StoreUtility.TryFindBestBetterStoreCellForIn(mendTarget, actor, actor.Map, StoragePriority.Unstored, actor.Faction, job.bill.GetSlotGroup(), out foundCell);
+            {
+                var slotGroup = job.bill.GetSlotGroup();
+                if (slotGroup != null)
+                    StoreUtility.TryFindBestBetterStoreCellForIn(mendTarget, actor, actor.Map, StoragePriority.Unstored, actor.Faction, slotGroup, out foundCell);
+            }
 
             // No stockpile will take it (or it can't be picked up): vanilla falls back to dropping
             // the product at the worker's feet rather than abandoning it, and without this the

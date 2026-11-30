@@ -799,7 +799,7 @@ namespace MendingMod
             for (int i = 0; i < things.Count; i++)
             {
                 Thing t = things[i];
-                if ((t.Position - billGiver.Position).LengthHorizontalSquared >= radiusSq
+                if ((t.Position - billGiver.Position).LengthHorizontalSquared > radiusSq
                     || t.IsForbidden(pawn) || !pawn.CanReserve(t))
                     continue;
 
