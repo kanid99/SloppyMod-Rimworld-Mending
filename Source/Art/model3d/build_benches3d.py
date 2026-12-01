@@ -21,7 +21,7 @@ def main(only=None, samples=None):
         if only and only not in name:
             continue
         files = render3d.render_building(build, os.path.join(OUT, name), 3.5, 1.5, 3, 1, benches.TOP, 192,
-                                         ROT, masks=True, tmp=TMP, outline_px=3, samples=samples)
+                                         ROT, masks=True, tmp=TMP, outline_px=3, samples=samples, style='cel')
         import shutil
         for suffix in ('', 'm'):
             shutil.copyfile(os.path.join(OUT, f'{name}_north{suffix}.png'), os.path.join(OUT, f'{name}_south{suffix}.png'))

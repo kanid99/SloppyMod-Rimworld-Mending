@@ -16,4 +16,4 @@ if __name__ == '__main__':
     build_benches3d.main()
     build_repair_center3d.main()
     render3d.render_building(feed_port.build, os.path.join(OUT, 'MendingFeedPort'), 1, 1, 1, 1, feed_port.REF, 192,
-                             {'': 0}, tmp=TMP, outline_px=3)
+                             {'': 0}, tmp=TMP, outline_px=3, style='cel')

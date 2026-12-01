@@ -37,6 +37,13 @@ FLAT_LIGHT = (0.0, 0.10, 1.0)       # towards the light: overhead, as VFE shade 
                                     # bevels ~0.8, fronts ~0.5 - left and right bevels alike)
 FLAT_AMBIENT = 0.36                 # tone of a face turned away from it
 FLAT_DIFFUSE = 0.64                 # top faces come out at ~1.0 of the base colour
+# 'cel': the flat style with hard tone bands (N.L threshold -> tone) and drawn lines.
+CEL_LIGHT = (-0.30, 0.30, 0.90)
+CEL_BANDS = [(0.0, 0.50), (0.25, 0.64), (0.62, 0.82), (0.88, 1.0)]
+CEL_LINE = (62, 62, 64)
+CEL_MIX = 0.5        # 0 = smooth flat shading, 1 = hard cel bands
+CEL_LINE_W = 0.7     # line width in final pixels
+
 FLAT_AO = 0.15                      # how much contact darkening
 FLAT_AO_DIST = 0.30                 # over how far (cells)
 
@@ -94,7 +101,7 @@ def mat(name, color, rough=0.55, metal=0.0, emit=False):
         sh.inputs['Color'].default_value = lin
         sh.inputs['Strength'].default_value = 1.0
         nt.links.new(sh.outputs[0], out.inputs['Surface'])
-    elif STYLE == 'flat':
+    elif STYLE in ('flat', 'cel'):
         _flat_nodes(nt, out, lin)
     else:
         sh = nt.nodes.new('ShaderNodeBsdfPrincipled')
@@ -112,18 +119,45 @@ def _flat_nodes(nt, out, lin):
     geo = nt.nodes.new('ShaderNodeNewGeometry')
     dot = nt.nodes.new('ShaderNodeVectorMath')
     dot.operation = 'DOT_PRODUCT'
-    L = Vector(FLAT_LIGHT).normalized()
+    L = Vector(CEL_LIGHT if STYLE == 'cel' else FLAT_LIGHT).normalized()
     dot.inputs[1].default_value = (L.x, L.y, L.z)
     nt.links.new(geo.outputs['Normal'], dot.inputs[0])
     clamp = nt.nodes.new('ShaderNodeMath')
     clamp.operation = 'MAXIMUM'
     clamp.inputs[1].default_value = 0.0
     nt.links.new(dot.outputs['Value'], clamp.inputs[0])
-    lit = nt.nodes.new('ShaderNodeMath')
-    lit.operation = 'MULTIPLY_ADD'
-    lit.inputs[1].default_value = FLAT_DIFFUSE
-    lit.inputs[2].default_value = FLAT_AMBIENT
-    nt.links.new(clamp.outputs[0], lit.inputs[0])
+    if STYLE == 'cel':
+        # a few hard tone bands instead of a continuous falloff
+        ramp = nt.nodes.new('ShaderNodeValToRGB')
+        ramp.color_ramp.interpolation = 'CONSTANT'
+        els = ramp.color_ramp.elements
+        els[0].position = 0.0
+        els[0].color = (CEL_BANDS[0][1],) * 3 + (1,)
+        els[1].position = CEL_BANDS[1][0]
+        els[1].color = (CEL_BANDS[1][1],) * 3 + (1,)
+        for pos, val in CEL_BANDS[2:]:
+            e = els.new(pos)
+            e.color = (val,) * 3 + (1,)
+        nt.links.new(clamp.outputs[0], ramp.inputs['Fac'])
+        band = nt.nodes.new('ShaderNodeSeparateColor')
+        nt.links.new(ramp.outputs['Color'], band.inputs[0])
+        smooth = nt.nodes.new('ShaderNodeMath')
+        smooth.operation = 'MULTIPLY_ADD'
+        smooth.inputs[1].default_value = FLAT_DIFFUSE
+        smooth.inputs[2].default_value = FLAT_AMBIENT
+        nt.links.new(clamp.outputs[0], smooth.inputs[0])
+        # part-way between the hard bands and the continuous falloff
+        lit = nt.nodes.new('ShaderNodeMix')
+        lit.data_type = 'FLOAT'
+        lit.inputs['Factor'].default_value = CEL_MIX
+        nt.links.new(smooth.outputs[0], lit.inputs['A'])
+        nt.links.new(band.outputs[0], lit.inputs['B'])
+    else:
+        lit = nt.nodes.new('ShaderNodeMath')
+        lit.operation = 'MULTIPLY_ADD'
+        lit.inputs[1].default_value = FLAT_DIFFUSE
+        lit.inputs[2].default_value = FLAT_AMBIENT
+        nt.links.new(clamp.outputs[0], lit.inputs[0])
     ao = nt.nodes.new('ShaderNodeAmbientOcclusion')
     ao.inputs['Distance'].default_value = FLAT_AO_DIST
     ao.samples = 16
@@ -165,6 +199,80 @@ def srgb_to_lin(c):
 
 # ----------------------------------------------------------------- primitives
 
+# ----------------------------------------------------------------- belts
+
+# VFE Factory's belt, read off their Conveyor_north.png: wide flat slats, each a light crown
+# band and a darker band with a mid highlight in it. Painted, not lit - so a belt is a flat
+# strip carrying this pattern as an emission texture, not a row of modelled rollers.
+BELT_PERIOD = 0.25          # cells per slat
+BELT_ROWS = ([(79, 83, 89)] * 4 + [(90, 96, 105)] * 4 + [(79, 83, 89)] * 8 + [(93, 100, 112)] * 2
+             + [(97, 106, 119)] * 22 + [(62, 66, 72)] * 4)
+_belt_mat = None
+
+
+def belt_material():
+    global _belt_mat
+    if _belt_mat is not None and _belt_mat.name in bpy.data.materials:
+        return _belt_mat
+    import tempfile
+    from PIL import Image
+    path = os.path.join(tempfile.gettempdir(), 'sloppymods_belt_slats.png')
+    tile = Image.new('RGB', (8, len(BELT_ROWS)))
+    for y, c in enumerate(BELT_ROWS):
+        for x in range(8):
+            tile.putpixel((x, y), c)
+    tile.save(path)
+    img = bpy.data.images.load(path, check_existing=True)
+    m = bpy.data.materials.new('belt_slats')
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.image = img
+    tex.interpolation = 'Closest'
+    tex.extension = 'REPEAT'
+    em = nt.nodes.new('ShaderNodeEmission')
+    nt.links.new(tex.outputs['Color'], em.inputs['Color'])
+    nt.links.new(em.outputs[0], out.inputs['Surface'])
+    m['stuff'] = 0
+    _belt_mat = m
+    return m
+
+
+def belt_strip(o, inward, along, d0, d1, half, z, name='belt'):
+    """A flat belt from depth d0 to d1 along `inward` from origin o, `half` wide either side,
+    at height z, with the slat pattern running along it. Kept out of the drawn lines."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new()
+    corners = [(d0, -half), (d1, -half), (d1, half), (d0, half)]
+    verts = [bm.verts.new((o[0] + inward[0] * d + along[0] * a, o[1] + inward[1] * d + along[1] * a, z))
+             for d, a in corners]
+    face = bm.faces.new(verts)
+    face.normal_update()
+    if face.normal.z < 0:
+        face.normal_flip()
+    for loop in face.loops:
+        i = verts.index(loop.vert)
+        d, a = corners[i]
+        loop[uv].uv = ((a + half) / (2 * half), d / BELT_PERIOD)
+    bm.to_mesh(me)
+    bm.free()
+    obj = bpy.data.objects.new(name, me)
+    _no_lines_collection().objects.link(obj)
+    obj.data.materials.append(belt_material())
+    return obj
+
+
+def _no_lines_collection():
+    col = bpy.data.collections.get('NoLines')
+    if col is None:
+        col = bpy.data.collections.new('NoLines')
+        bpy.context.scene.collection.children.link(col)
+    return col
+
+
 def _link(obj, material):
     bpy.context.scene.collection.objects.link(obj)
     if material is not None:
@@ -182,12 +290,12 @@ def box(x0, y0, z0, x1, y1, z1, material, bevel=0.0, name='box'):
         v.co.y = y0 + (v.co.y + 0.5) * (y1 - y0)
         v.co.z = z0 + (v.co.z + 0.5) * (z1 - z0)
     if bevel > 0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1 if STYLE == 'flat' else 3,
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1 if STYLE in ('flat', 'cel') else 3,
                         affect='EDGES', profile=0.5)
     bm.to_mesh(me)
     bm.free()
     for p in me.polygons:
-        p.use_smooth = bevel > 0 and STYLE != 'flat'
+        p.use_smooth = bevel > 0 and STYLE not in ('flat', 'cel')
     return _link(bpy.data.objects.new(name, me), material)
 
 
@@ -300,6 +408,31 @@ def camera(cx, cy, draw_w, draw_h, ref_height, px_per_cell, supersample=2):
     scene.render.resolution_y = int(round(draw_h * px_per_cell * supersample))
     scene.render.resolution_percentage = 100
     return obj
+
+
+def _freestyle(supersample):
+    """Drawn interior lines: creases and part borders, thin and dark grey (only the
+    silhouette outline added in post is near-black)."""
+    scene = bpy.context.scene
+    scene.render.use_freestyle = True
+    scene.render.line_thickness_mode = 'ABSOLUTE'
+    scene.render.line_thickness = CEL_LINE_W * supersample
+    fs = bpy.context.view_layer.freestyle_settings
+    fs.crease_angle = math.radians(140)
+    ls = fs.linesets[0] if fs.linesets else fs.linesets.new('lines')
+    ls.select_by_visibility = True
+    ls.select_by_edge_types = True
+    ls.select_silhouette = True
+    ls.select_border = True
+    ls.select_crease = False
+    # painted surfaces (belts) carry their own pattern and get no lines
+    ls.select_by_collection = True
+    ls.collection = _no_lines_collection()
+    ls.collection_negation = 'EXCLUSIVE'
+    if ls.linestyle is None:
+        ls.linestyle = bpy.data.linestyles.new('cel_lines')
+    ls.linestyle.color = tuple(srgb_to_lin(c / 255.0) for c in CEL_LINE)
+    ls.linestyle.thickness = CEL_LINE_W * supersample
 
 
 def render_to(path):
@@ -424,9 +557,11 @@ def render_building(build, out_base, draw_w, draw_h, fp_w, fp_h, ref_height, px_
         for want_mask in ([False, True] if masks else [False]):
             reset()
             _mats.clear()
-            if style == 'flat':
+            if style in ('flat', 'cel'):
                 bpy.context.scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0
                 bpy.data.objects['Sun'].hide_render = True
+            if style == 'cel':
+                _freestyle(supersample)
             if samples:
                 bpy.context.scene.cycles.samples = samples
             build()
@@ -440,7 +575,7 @@ def render_building(build, out_base, draw_w, draw_h, fp_w, fp_h, ref_height, px_
             raw = os.path.join(tmp, f'raw_{os.path.basename(out_base)}_{suffix or "single"}{"m" if want_mask else ""}.png')
             render_to(raw)
             hraw = None
-            if style == 'flat' and not want_mask:
+            if style in ('flat', 'cel') and not want_mask:
                 hraw = raw.replace('.png', '_height.png')
                 height_pass()
                 render_to(hraw)
