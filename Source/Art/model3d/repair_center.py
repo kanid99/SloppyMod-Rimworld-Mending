@@ -20,7 +20,7 @@ Colours are the TOP-face tones, read off VFE's machining bay; the flat shader da
 """
 import bpy
 
-from render3d import belt_strip, box, cyl, mat, prism
+from render3d import box, cyl, mat, prism
 
 W = H = 5
 REF = 0.07          # rail top height: lands on the footprint
@@ -94,18 +94,23 @@ def rect(o, inward, along, d0, d1, a0, a1):
 
 
 def rollers(o, inward, along, d0, d1, z, m, half=BED_HALF):
-    """The belt surface: VFE's painted slat pattern on a flat strip."""
-    belt_strip(o, inward, along, d0, d1, half, z + 0.03)
+    n = max(1, int(round((d1 - d0) / (2 * ROLLER_R))))
+    for i in range(n):
+        d = d0 + (i + 0.5) * (d1 - d0) / n
+        cx, cy = o[0] + inward[0] * d, o[1] + inward[1] * d
+        if along[0]:
+            cyl(cy, z, cx - half, cx + half, ROLLER_R, m['roller'], seg=8, axis='X', name='roller', smooth=False)
+        else:
+            cyl(cx, z, cy - half, cy + half, ROLLER_R, m['roller'], seg=8, axis='Y', name='roller', smooth=False)
 
 
 def chevron(o, inward, along, d, col, point_in, z):
-    """A flat triangle in the port's colour pointing the way material flows (VFE's belt arrow)."""
     cm = mat('chev_' + col, RAIL[col], emit=True)
-    s = 0.13
+    s = 0.11
     tip = s if point_in else -s
-    pts = [(d + tip, 0.0), (d - tip, -0.20), (d - tip, 0.20)]
+    pts = [(d + tip, 0.0), (d - tip, -0.14), (d - tip * 0.3, 0.0), (d - tip, 0.14)]
     world = [(o[0] + inward[0] * dd + along[0] * aa, o[1] + inward[1] * dd + along[1] * aa) for dd, aa in pts]
-    area = sum(world[i][0] * world[(i + 1) % 3][1] - world[(i + 1) % 3][0] * world[i][1] for i in range(3))
+    area = sum(world[i][0] * world[(i + 1) % 4][1] - world[(i + 1) % 4][0] * world[i][1] for i in range(4))
     if area < 0:
         world.reverse()
     prism(world, z, z + 0.01, cm, 'chevron')
@@ -151,7 +156,7 @@ def bay(edge, idx, col, flows_in, m):
         c0, c1 = sorted((side * CUT_HALF, side * (CUT_HALF + 0.07)))
         cx0, cy0, cx1, cy1 = rect(o, inward, along, -LIP, 1.0 - CH_OUT, c0, c1)
         box(cx0, cy0, 0.0, cx1, cy1, BASE + 0.035, m['port'], bevel=0.012, name='cheek')
-    chevron(o, inward, along, 0.36, col, flows_in, BED + 0.01)
+    chevron(o, inward, along, 0.30, col, flows_in, BED + 0.035)
     chamber(o, inward, along, m)
 
 

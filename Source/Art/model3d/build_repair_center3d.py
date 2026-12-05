@@ -22,7 +22,7 @@ def main(which=None):
     if which:
         rots = {which: rots[which]}
     files = render3d.render_building(repair_center.build, OUT, 6, 6, 5, 5, repair_center.REF, 128,
-                                     rots, tmp=TMP, outline_px=5, style='cel')
+                                     rots, tmp=TMP, outline_px=5, style='flat')
     print('\n'.join(files))
 
 

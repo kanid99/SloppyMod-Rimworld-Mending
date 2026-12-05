@@ -25,7 +25,8 @@ python3 Source/Art/verify_spots.py flipped       # after any repair-center chang
   materials, so the light cannot shift them.
 * Rotations are real renders of the turned model: the repair center's east and south, the
   benches' east. Bench south stays a copy of north (worker side toward the camera).
-* All four buildings now render `cel`: the `flat` shading below, blended halfway (`CEL_MIX`)
+* The benches and the feed port render `cel`; the repair center renders `flat` (the 0.9.145
+  look, preferred over cel for it). `cel` is: the `flat` shading below, blended halfway (`CEL_MIX`)
   with hard tone bands, matte, with thin grey Freestyle outlines round each part (no crease
   lines) and only the post-process silhouette near-black. Belts are not modelled rollers:
   `belt_strip()` lays a flat strip painted with VFE's own slat pattern (`BELT_ROWS`, read off
